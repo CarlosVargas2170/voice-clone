@@ -57,9 +57,6 @@ RUN TTS_IO_FILE="$(python -c 'import sysconfig; print(sysconfig.get_paths()["pur
        fi \
     && grep -q "weights_only" "$TTS_IO_FILE"
 
-# 4) Fail the build now (not at runtime) if torch isn't the CUDA build or a shared lib is missing.
-RUN python -c "import torch, TTS; assert torch.version.cuda, 'torch is not a CUDA build'; print('torch', torch.__version__, 'cuda', torch.version.cuda)"
-
 # ---------------------------------------------------------------------------
 # Runtime
 # ---------------------------------------------------------------------------
@@ -78,11 +75,23 @@ ENV DEBIAN_FRONTEND=noninteractive \
     VOICE_CLONE_LOG_DIR=/data/logs
 
 # alsa-utils: aplay for /synthesize/play. ffmpeg + libsndfile1: audio decoding for training.
+# libopenblas0 + libgomp1: the Jetson torch wheel links them dynamically (on bare metal
+# they come preinstalled with JetPack, in the image they don't).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 alsa-utils ffmpeg libsndfile1 curl \
+        python3 alsa-utils ffmpeg libsndfile1 curl libopenblas0 libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /opt/venv /opt/venv
+
+# Fail the build now (not at runtime) if a shared lib is missing or torch isn't the CUDA build.
+# Runs in the final stage so it checks exactly what will run. First lists every unresolved
+# lib at once (skipping the GPU driver libs, which the nvidia runtime mounts from the host
+# when the container starts), then imports for real.
+RUN SITE="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
+    && MISSING="$(find "$SITE/torch" "$SITE/torchaudio" "$SITE/torchvision" -name '*.so*' -type f -exec ldd {} + 2>/dev/null \
+        | grep 'not found' | grep -v -E 'libcuda\.so|libnvidia|libnvrm|libnvos|libnvsci|libnvsoc|libnvtegra|libnvdla|libnvcucompat' | sort -u)" \
+    && if [ -n "$MISSING" ]; then echo "WARNING, unresolved shared libraries:"; echo "$MISSING"; fi \
+    && python -c "import torch, torchaudio, TTS; assert torch.version.cuda, 'torch is not a CUDA build'; print('torch', torch.__version__, 'cuda', torch.version.cuda)"
 
 WORKDIR /app
 COPY auth.py config.py gpu_queue.py voice_engine.py server.py ./
