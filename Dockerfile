@@ -57,6 +57,11 @@ RUN TTS_IO_FILE="$(python -c 'import sysconfig; print(sysconfig.get_paths()["pur
        fi \
     && grep -q "weights_only" "$TTS_IO_FILE"
 
+# 4) setuptools>=81 dropped pkg_resources, and librosa 0.10 (pulled in by TTS) still imports it
+#    on `from TTS.api import TTS`. The `pip install --upgrade setuptools` above pulls the latest,
+#    so pin it back down. Kept as its own step so the torch/TTS layers above stay cached.
+RUN pip install "setuptools<81"
+
 # ---------------------------------------------------------------------------
 # Runtime
 # ---------------------------------------------------------------------------
@@ -83,20 +88,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /opt/venv /opt/venv
 
-# Fail the build now (not at runtime) if a shared lib is missing or torch isn't the CUDA build.
-# Runs in the final stage so it checks exactly what will run. First lists every unresolved
-# lib at once (skipping the GPU driver libs, which the nvidia runtime mounts from the host
-# when the container starts), then imports for real.
-RUN SITE="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
-    && MISSING="$(find "$SITE/torch" "$SITE/torchaudio" "$SITE/torchvision" -name '*.so*' -type f -exec ldd {} + 2>/dev/null \
-        | grep 'not found' | grep -v -E 'libcuda\.so|libnvidia|libnvrm|libnvos|libnvsci|libnvsoc|libnvtegra|libnvdla|libnvcucompat' | sort -u)" \
-    && if [ -n "$MISSING" ]; then echo "WARNING, unresolved shared libraries:"; echo "$MISSING"; fi \
-    && python -c "import torch, torchaudio, TTS; assert torch.version.cuda, 'torch is not a CUDA build'; print('torch', torch.__version__, 'cuda', torch.version.cuda)"
-
 WORKDIR /app
 COPY auth.py config.py gpu_queue.py voice_engine.py server.py ./
 
 RUN mkdir -p /data/models /data/speakers /data/logs
+
+# Fail the build now (not at runtime) if anything the service imports is broken.
+# Runs in the final stage so it checks exactly what will run. First lists every unresolved
+# shared lib at once (skipping the GPU driver libs, which the nvidia runtime mounts from the
+# host when the container starts), then imports the app itself (server -> voice_engine ->
+# TTS.api -> librosa ...), the same chain uvicorn runs on start. The model isn't loaded
+# here: that happens on the startup event, not on import.
+RUN SITE="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
+    && MISSING="$(find "$SITE/torch" "$SITE/torchaudio" "$SITE/torchvision" -name '*.so*' -type f -exec ldd {} + 2>/dev/null \
+        | grep 'not found' | grep -v -E 'libcuda\.so|libnvidia|libnvrm|libnvos|libnvsci|libnvsoc|libnvtegra|libnvdla|libnvcucompat' | sort -u)" \
+    && if [ -n "$MISSING" ]; then echo "WARNING, unresolved shared libraries:"; echo "$MISSING"; fi \
+    && python -c "import torch, server; assert torch.version.cuda, 'torch is not a CUDA build'; print('torch', torch.__version__, 'cuda', torch.version.cuda)" \
+    # server.py creates its log file on import; don't ship it in the image.
+    && rm -f /data/logs/service.log
 
 EXPOSE 9000
 
