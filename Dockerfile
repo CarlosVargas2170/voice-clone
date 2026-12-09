@@ -79,11 +79,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     VOICE_CLONE_SPEAKERS_DIR=/data/speakers \
     VOICE_CLONE_LOG_DIR=/data/logs
 
-# alsa-utils: aplay for /synthesize/play. ffmpeg + libsndfile1: audio decoding for training.
+# alsa-utils: aplay for /synthesize/play. libasound2-plugins: the ALSA "pulse" device, so aplay
+# can play through the host's PulseAudio. ffmpeg + libsndfile1: audio decoding for training.
 # libopenblas0 + libgomp1: the Jetson torch wheel links them dynamically (on bare metal
 # they come preinstalled with JetPack, in the image they don't).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 alsa-utils ffmpeg libsndfile1 curl libopenblas0 libgomp1 \
+        python3 alsa-utils libasound2-plugins ffmpeg libsndfile1 curl libopenblas0 libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /opt/venv /opt/venv

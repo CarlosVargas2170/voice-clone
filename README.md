@@ -125,11 +125,31 @@ Host prerequisites (once per Jetson):
 - JetPack 6 (L4T R36, check with `cat /etc/nv_tegra_release`). For another
   release set `VOICE_CLONE_BASE_IMAGE` to the matching `l4t-jetpack` tag
   (build on the Jetson only).
+- Docker 28+ on the Jetson kernel (no `iptable_raw` module) fails to start any
+  bridged container with `can't initialize iptables table 'raw'`. Fix it once:
+
+  ```bash
+  sudo mkdir -p /etc/systemd/system/docker.service.d
+  printf '[Service]\nEnvironment=DOCKER_INSECURE_NO_IPTABLES_RAW=1\n' | sudo tee /etc/systemd/system/docker.service.d/no-iptables-raw.conf
+  sudo systemctl daemon-reload && sudo systemctl restart docker
+  ```
+- Graphical session with automatic login: `/synthesize/play` plays through the
+  desktop user's PulseAudio (`/run/user/<UID>/pulse`), which only exists once
+  that user is logged in.
 
 Use Dokploy service type **Docker Compose**, not *Application* — Swarm can't
-use `runtime: nvidia` or `/dev/snd`. Set `VOICE_CLONE_API_TOKEN` (required)
-and optionally the other variables from `.env.example` in Dokploy's
-*Environment* tab.
+use `runtime: nvidia` or bind-mount the audio socket. Set in Dokploy's
+*Environment* tab (see `.env.example`):
+
+- `VOICE_CLONE_API_TOKEN` (required).
+- `VOICE_CLONE_PULSE_COOKIE` (required): the desktop user's PulseAudio cookie,
+  e.g. `/home/<user>/.config/pulse/cookie`. The container runs as root, so it
+  authenticates to that user's PulseAudio with it. `VOICE_CLONE_PULSE_UID`
+  (default `1000`) is that user's UID.
+- Optionally the rest. `VOICE_CLONE_AUDIO_DEVICE` defaults to `pulse` (the
+  robot's default speaker, mixed with other apps). A raw device such as
+  `plughw:0,0` fails with *Device or resource busy* while PulseAudio holds the
+  card.
 
 There are two ways to get the image:
 

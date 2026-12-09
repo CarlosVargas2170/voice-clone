@@ -6,7 +6,7 @@
 # (in Dokploy: Compose Path = ./docker-compose.build.yml).
 #
 # Uses compose (not a Swarm "Application") because Swarm services can't set
-# `runtime: nvidia` per service nor grant access to /dev/snd (audio).
+# `runtime: nvidia` per service nor bind-mount the audio sockets/devices.
 #
 # Variables come from Dokploy's "Environment" tab (or a local .env next to this file).
 services:
@@ -21,7 +21,12 @@ services:
       - "9000:9000"
     environment:
       VOICE_CLONE_API_TOKEN: ${VOICE_CLONE_API_TOKEN:?VOICE_CLONE_API_TOKEN is required}
-      VOICE_CLONE_AUDIO_DEVICE: ${VOICE_CLONE_AUDIO_DEVICE:-plughw:2,0}
+      # `pulse` plays through the desktop user's PulseAudio (mixes with other apps and follows the
+      # robot's default speaker). A raw ALSA device (plughw:X,Y) fails with "Device or resource busy"
+      # whenever PulseAudio holds the card, and card numbers change with USB enumeration.
+      VOICE_CLONE_AUDIO_DEVICE: ${VOICE_CLONE_AUDIO_DEVICE:-pulse}
+      PULSE_SERVER: unix:/run/user/${VOICE_CLONE_PULSE_UID:-1000}/pulse/native
+      PULSE_COOKIE: /run/pulse-cookie
       VOICE_CLONE_CORS_ORIGINS: ${VOICE_CLONE_CORS_ORIGINS:-}
       VOICE_CLONE_GPU_MEMORY_FRACTION: ${VOICE_CLONE_GPU_MEMORY_FRACTION:-0.9}
       VOICE_CLONE_MAX_QUEUE: ${VOICE_CLONE_MAX_QUEUE:-10}
@@ -32,6 +37,24 @@ services:
       - voice-models:/data/models       # XTTS v2 (~2GB), downloaded on first start
       - voice-speakers:/data/speakers   # trained voices (*.pt) — the data that matters
       - voice-logs:/data/logs
+      # Desktop user's PulseAudio socket (/run/user/<UID>/pulse/native). rslave: Docker starts
+      # before the graphical session; when logind mounts /run/user/<UID> it shows up here
+      # without recreating the container.
+      - type: bind
+        source: /run/user
+        target: /run/user
+        read_only: true
+        bind:
+          propagation: rslave
+      # PulseAudio cookie: the container runs as root, a different user than the PulseAudio
+      # owner, so it must authenticate with it. Read-write on purpose: libpulse opens it for
+      # writing and fails on a read-only mount (it doesn't modify an existing valid cookie).
+      - type: bind
+        source: ${VOICE_CLONE_PULSE_COOKIE:?Set VOICE_CLONE_PULSE_COOKIE (e.g. /home/USER/.config/pulse/cookie)}
+        target: /run/pulse-cookie
+        bind:
+          create_host_path: false
+      # Raw ALSA access, only used if VOICE_CLONE_AUDIO_DEVICE is set to a plughw:X,Y device.
       # Bind-mounting /dev/snd (instead of `devices:`) + the cgroup rule lets the
       # container see the USB sound card even if it's plugged/enumerated after start.
       - /dev/snd:/dev/snd
