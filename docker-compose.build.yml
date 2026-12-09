@@ -1,9 +1,28 @@
-# Override to build the image on the Jetson itself instead of pulling it from GHCR.
-#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+# Builds the image on the Jetson itself instead of pulling it from GHCR — no registry,
+# no PAT, no CI needed. Standalone: it inherits everything else (GPU runtime, audio,
+# volumes, env vars) from docker-compose.yml via `extends`.
+#
+#   docker compose -f docker-compose.build.yml up -d --build
+#
+# In Dokploy: service type "Docker Compose", Compose Path = ./docker-compose.build.yml.
+# The first build takes a while (base image + torch + TTS); later builds reuse the
+# Docker layer cache on the Jetson and only redo what changed.
 services:
   voice-clone:
+    extends:
+      file: docker-compose.yml
+      service: voice-clone
     image: voice-clone:local
     pull_policy: build
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Must match the Jetson's L4T release (`cat /etc/nv_tegra_release`): r36.x = JetPack 6.
+        BASE_IMAGE: ${VOICE_CLONE_BASE_IMAGE:-nvcr.io/nvidia/l4t-jetpack:r36.4.0}
+
+# `extends` doesn't carry top-level declarations, so the named volumes are repeated here.
+volumes:
+  voice-models:
+  voice-speakers:
+  voice-logs:

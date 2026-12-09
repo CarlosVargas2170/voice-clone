@@ -122,25 +122,38 @@ Host prerequisites (once per Jetson):
   showing the `nvidia` runtime.
 - The systemd service disabled, so it doesn't fight over port 9000 / GPU:
   `systemctl --user disable --now voice-clone.timer voice-clone.service`.
+- JetPack 6 (L4T R36, check with `cat /etc/nv_tegra_release`). For another
+  release set `VOICE_CLONE_BASE_IMAGE` to the matching `l4t-jetpack` tag
+  (build on the Jetson only).
 
-- Logged in to GHCR so it can pull the private image:
-  `docker login ghcr.io -u <github-user>` with a PAT that has `read:packages`.
+Use Dokploy service type **Docker Compose**, not *Application* — Swarm can't
+use `runtime: nvidia` or `/dev/snd`. Set `VOICE_CLONE_API_TOKEN` (required)
+and optionally the other variables from `.env.example` in Dokploy's
+*Environment* tab.
 
-The image is built once in CI (`.github/workflows/docker-jetson.yml`, native
-arm64 runner) on every push to `serbot-prod` and pushed to
-`ghcr.io/motoclick/voice-clone` with tags `latest`, `sha-<commit>` and
-`v*` (git tags). Robots only pull it.
+There are two ways to get the image:
 
-Deploy with `docker-compose.yml` (in Dokploy: service type **Docker Compose**,
-not *Application* — Swarm can't use `runtime: nvidia` or `/dev/snd`).
-Set `VOICE_CLONE_API_TOKEN` (required) and optionally the other `.env`
-variables in Dokploy's *Environment* tab. `VOICE_CLONE_TAG` (default
-`latest`) pins the image version per robot.
+**Build on the Jetson (no registry)** — Compose Path
+`./docker-compose.build.yml`. Dokploy clones the repo on the robot and builds
+the image there. The first build is slow (base image + torch + TTS); later
+deploys reuse the layer cache. Needs plenty of free disk: the `l4t-jetpack`
+base image alone is several GB, plus the torch/TTS venv.
+
+```bash
+VOICE_CLONE_API_TOKEN=... docker compose -f docker-compose.build.yml up -d --build
+```
+
+**Pull from GHCR** — Compose Path `./docker-compose.yml`. The image is built
+once in CI (`.github/workflows/docker-jetson.yml`, native arm64 runner) on
+pushes to `serbot-prod` (changes to docs and helper scripts are skipped) and
+pushed to `ghcr.io/<owner>/voice-clone` with tags `latest`, `sha-<commit>` and
+`v*` (git tags). The robot must be logged in to GHCR (`docker login ghcr.io`
+with a PAT that has `read:packages`, or a registry in Dokploy's settings).
+`VOICE_CLONE_IMAGE` overrides the image name and `VOICE_CLONE_TAG` (default
+`latest`) pins the version per robot.
 
 ```bash
 VOICE_CLONE_API_TOKEN=... docker compose up -d
-# or, to build on the Jetson itself instead of pulling:
-VOICE_CLONE_API_TOKEN=... docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
 Data lives in the `voice-models`, `voice-speakers` and `voice-logs` volumes

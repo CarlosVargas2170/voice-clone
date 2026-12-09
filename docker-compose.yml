@@ -2,7 +2,8 @@
 #
 # The image is built once in CI (.github/workflows/docker-jetson.yml) and pulled
 # from GHCR — nothing is compiled on the robot. To build locally on a Jetson instead:
-#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#   docker compose -f docker-compose.build.yml up -d --build
+# (in Dokploy: Compose Path = ./docker-compose.build.yml).
 #
 # Uses compose (not a Swarm "Application") because Swarm services can't set
 # `runtime: nvidia` per service nor grant access to /dev/snd (audio).
