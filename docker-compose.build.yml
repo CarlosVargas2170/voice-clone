@@ -1,0 +1,9 @@
+# Override to build the image on the Jetson itself instead of pulling it from GHCR.
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  voice-clone:
+    image: voice-clone:local
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile

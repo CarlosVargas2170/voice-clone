@@ -110,6 +110,43 @@ sudo loginctl enable-linger $(whoami)
 | `VOICE_CLONE_MAX_TEXT_LENGTH` | Maximum text length per synthesis. | `2000` |
 | `VOICE_CLONE_CORS_ORIGINS` | Comma-separated list of allowed CORS origins (e.g. `https://app.example.com,http://localhost:5173`). If unset or empty, CORS middleware is disabled entirely. | — |
 
+## Docker / Dokploy (alternative to `install.sh`)
+
+`Dockerfile` replicates `install.sh` inside an image based on
+`nvcr.io/nvidia/l4t-jetpack:r36.4.0` (CUDA 12.6, cuDNN 9, Python 3.10).
+It only builds on arm64 (the Jetson itself or an arm64 CI runner).
+
+Host prerequisites (once per Jetson):
+
+- `nvidia-container-toolkit` installed (ships with JetPack) and `docker info`
+  showing the `nvidia` runtime.
+- The systemd service disabled, so it doesn't fight over port 9000 / GPU:
+  `systemctl --user disable --now voice-clone.timer voice-clone.service`.
+
+- Logged in to GHCR so it can pull the private image:
+  `docker login ghcr.io -u <github-user>` with a PAT that has `read:packages`.
+
+The image is built once in CI (`.github/workflows/docker-jetson.yml`, native
+arm64 runner) on every push to `serbot-prod` and pushed to
+`ghcr.io/motoclick/voice-clone` with tags `latest`, `sha-<commit>` and
+`v*` (git tags). Robots only pull it.
+
+Deploy with `docker-compose.yml` (in Dokploy: service type **Docker Compose**,
+not *Application* — Swarm can't use `runtime: nvidia` or `/dev/snd`).
+Set `VOICE_CLONE_API_TOKEN` (required) and optionally the other `.env`
+variables in Dokploy's *Environment* tab. `VOICE_CLONE_TAG` (default
+`latest`) pins the image version per robot.
+
+```bash
+VOICE_CLONE_API_TOKEN=... docker compose up -d
+# or, to build on the Jetson itself instead of pulling:
+VOICE_CLONE_API_TOKEN=... docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+Data lives in the `voice-models`, `voice-speakers` and `voice-logs` volumes
+(mounted at `/data/*`). To migrate voices trained under systemd, copy
+`speakers/*.pt` into the `voice-speakers` volume before the first start.
+
 ## Manual usage (without systemd)
 
 ```bash

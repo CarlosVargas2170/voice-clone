@@ -1,0 +1,43 @@
+# Deploy on a Jetson (Dokploy "Docker Compose" service).
+#
+# The image is built once in CI (.github/workflows/docker-jetson.yml) and pulled
+# from GHCR — nothing is compiled on the robot. To build locally on a Jetson instead:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
+# Uses compose (not a Swarm "Application") because Swarm services can't set
+# `runtime: nvidia` per service nor grant access to /dev/snd (audio).
+#
+# Variables come from Dokploy's "Environment" tab (or a local .env next to this file).
+services:
+  voice-clone:
+    # Pin VOICE_CLONE_TAG per robot (e.g. sha-ab12cd3) for controlled rollouts; `latest` follows serbot-prod.
+    image: ${VOICE_CLONE_IMAGE:-ghcr.io/motoclick/voice-clone}:${VOICE_CLONE_TAG:-latest}
+    # Without this, a redeploy reuses the cached `latest` and never picks up the new image.
+    pull_policy: always
+    runtime: nvidia
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+    environment:
+      VOICE_CLONE_API_TOKEN: ${VOICE_CLONE_API_TOKEN:?VOICE_CLONE_API_TOKEN is required}
+      VOICE_CLONE_AUDIO_DEVICE: ${VOICE_CLONE_AUDIO_DEVICE:-plughw:2,0}
+      VOICE_CLONE_CORS_ORIGINS: ${VOICE_CLONE_CORS_ORIGINS:-}
+      VOICE_CLONE_GPU_MEMORY_FRACTION: ${VOICE_CLONE_GPU_MEMORY_FRACTION:-0.9}
+      VOICE_CLONE_MAX_QUEUE: ${VOICE_CLONE_MAX_QUEUE:-10}
+      VOICE_CLONE_MAX_TEXT_LENGTH: ${VOICE_CLONE_MAX_TEXT_LENGTH:-2000}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+    volumes:
+      - voice-models:/data/models       # XTTS v2 (~2GB), downloaded on first start
+      - voice-speakers:/data/speakers   # trained voices (*.pt) — the data that matters
+      - voice-logs:/data/logs
+      # Bind-mounting /dev/snd (instead of `devices:`) + the cgroup rule lets the
+      # container see the USB sound card even if it's plugged/enumerated after start.
+      - /dev/snd:/dev/snd
+    device_cgroup_rules:
+      - "c 116:* rmw"   # ALSA character devices
+
+volumes:
+  voice-models:
+  voice-speakers:
+  voice-logs:
